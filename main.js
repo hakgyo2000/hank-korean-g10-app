@@ -10,7 +10,7 @@ function applyCsp() {
       responseHeaders: {
         ...details.responseHeaders,
         'Content-Security-Policy': [
-          "default-src 'self' 'unsafe-inline' 'unsafe-eval' https: data: blob:;"
+          "default-src 'self' 'unsafe-inline' 'unsafe-eval' https: data: blob:; connect-src 'self' https: wss:;"
         ],
       },
     });
@@ -90,6 +90,8 @@ ipcMain.on('logout', () => {
   mainWindow.setProgressBar(-1);
   mainWindow.loadFile('renderer/index.html');
 });
+
+ipcMain.handle('get-version', () => app.getVersion());
 
 ipcMain.on('check-update', () => {
   autoUpdater.checkForUpdates().catch(() => {
