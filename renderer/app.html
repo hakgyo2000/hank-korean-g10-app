@@ -438,6 +438,40 @@ body{
 .tresp-content{font-size:13.5px;line-height:1.75;white-space:pre-wrap;margin-top:6px}
 .tresp-empty{font-size:12.5px;color:var(--ink-soft)}
 
+/* ── 과제: Task 탭 + 과제 내용/채점 기준 접힘 패널 ── */
+.task-overview{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+.task-chip{padding:6px 12px;border-radius:999px;background:var(--paper);font-size:12px;font-weight:700;color:var(--ink)}
+.task-chip b{color:var(--rust-dark);margin-right:6px}
+.task-acc{border:1.5px solid var(--paper-line);border-radius:14px;overflow:hidden;margin-bottom:12px}
+.task-acc:last-child{margin-bottom:0}
+.task-acc-head{
+  width:100%;display:flex;align-items:center;gap:10px;padding:16px 18px;background:var(--paper);
+  border:none;cursor:pointer;font-family:inherit;text-align:left;font-size:15px;font-weight:800;color:var(--rust-dark);
+}
+.task-acc-title{flex:1}
+.task-acc-caret{font-size:11px;color:var(--ink-soft);transition:transform .15s}
+.task-acc.open .task-acc-caret{transform:rotate(180deg)}
+.task-acc-body{display:none;padding:18px 20px 20px}
+.task-acc.open .task-acc-body{display:block}
+.task-sec{margin-bottom:18px}
+.task-sec:last-child{margin-bottom:0}
+.task-sec-h{font-size:14px;font-weight:800;margin-bottom:8px;color:var(--ink)}
+.task-list{margin:0;padding-left:20px;font-size:13.5px;line-height:1.8}
+.task-list li{margin-bottom:4px}
+.task-list .task-list{margin-top:4px}
+.crit-card{border:1px solid var(--paper-line);border-radius:12px;padding:16px 18px;margin-bottom:14px;background:#fffdf8}
+.crit-card:last-child{margin-bottom:0}
+.crit-title{font-size:14.5px;font-weight:800;color:var(--rust-dark)}
+.crit-max{font-size:12px;color:var(--ink-soft);font-weight:700;margin-left:8px}
+.crit-sub{font-size:12.5px;font-weight:800;color:var(--ink);margin:14px 0 6px}
+.rubric-wrap{overflow-x:auto}
+.rubric{width:100%;border-collapse:collapse;font-size:12.5px;line-height:1.65}
+.rubric th,.rubric td{border:1px solid var(--paper-line);padding:9px 11px;vertical-align:top;text-align:left}
+.rubric th{background:var(--paper);font-weight:800}
+.rubric td.band{width:64px;font-weight:800;color:var(--rust-dark);text-align:center;white-space:nowrap}
+.rubric .task-list{font-size:12.5px;padding-left:16px;line-height:1.65}
+.rubric .task-list li{margin-bottom:2px}
+
 /* ── 확인 퀴즈 ── */
 .quiz-intro{padding:16px 18px;background:var(--paper);border-radius:14px;font-size:13px;line-height:1.75;margin-bottom:20px}
 .quiz-preview-note{
@@ -528,6 +562,7 @@ body{
 .home-menu-item:hover{background:#e8ddc4}
 .home-menu-item.active{background:var(--rust-soft);color:var(--rust-dark)}
 .home-menu-icon{font-size:14px}
+.home-dot{width:8px;height:8px;border-radius:50%;background:#e0554a;flex-shrink:0}
 
 /* ── 초기 환영 화면 (로그인 직후) ── */
 .welcome-view{
@@ -784,6 +819,8 @@ async function init() {
   }
 
   await loadUnits();
+  subscribeChat();
+  checkUnreadChat();
 }
 
 async function loadUnits() {
@@ -796,7 +833,7 @@ async function loadUnits() {
   const homeItem = document.createElement('div');
   homeItem.id = 'home-menu-item';
   homeItem.className = 'home-menu-item';
-  homeItem.innerHTML = '<span class="home-menu-icon">🏠</span> 홈';
+  homeItem.innerHTML = '<span class="home-menu-icon">🏠</span> 홈<span class="home-dot hidden" id="home-dot"></span>';
   homeItem.onclick = () => selectHome();
   list.appendChild(homeItem);
 
@@ -1169,6 +1206,7 @@ function selectHome() {
   document.getElementById('welcome-view').classList.add('hidden');
   document.getElementById('unit-view').classList.add('hidden');
   document.getElementById('home-view').classList.remove('hidden');
+  showHomeDot(false);
   renderChat();
 }
 
@@ -1188,16 +1226,10 @@ function selectSection(u, sectionKey, submenuEl) {
   document.getElementById('crumb').textContent = `Unit ${u.number} · ${u.title}`;
   document.getElementById('page-title').textContent = sectionInfo.label;
 
-  const taskPills = document.getElementById('task-pills');
-  if (sectionKey === 'task') {
-    taskPills.style.display = 'flex';
-    currentTaskTab = 'task';
-    renderTaskPills();
-    renderContent();
-  } else {
-    taskPills.style.display = 'none';
-    renderContent();
-  }
+  // 과제는 Task 탭과 접힘 패널(과제 내용/채점 기준)로 한 화면에 보여 주므로 예전 알약 버튼은 쓰지 않는다.
+  document.getElementById('task-pills').style.display = 'none';
+  currentTaskTab = 'task';
+  renderContent();
 }
 
 function renderTaskPills() {
@@ -1275,21 +1307,70 @@ async function renderChat() {
   if (!wrap) return;
   await applyChatLock();
   await loadChatProfiles();
-  const { data: msgs } = await sb
+  const { data: latest } = await sb
     .from('messages').select('*').eq('grade', GRADE)
-    .order('created_at', { ascending: true }).limit(200);
-  wrap.innerHTML = (msgs || []).length
+    .order('created_at', { ascending: false }).limit(200);
+  const msgs = (latest || []).reverse();
+  if (msgs.length) markChatSeen(msgs[msgs.length - 1].created_at);
+  showHomeDot(false);
+  wrap.innerHTML = msgs.length
     ? msgs.map(chatMessageHtml).join('')
     : '<div class="chat-empty">아직 메시지가 없습니다. 첫 메시지를 남겨보세요!</div>';
   wrap.scrollTop = wrap.scrollHeight;
   subscribeChat();
 }
 
+// ── 새 채팅 알림(홈 메뉴 빨간 점) ──
+// 마지막으로 채팅을 본 시각(서버 created_at 기준)을 이 기기에 사용자별로 저장한다.
+function chatSeenKey() {
+  return `chatLastSeen:${GRADE}:${currentUserId}`;
+}
+
+function getChatLastSeen() {
+  try { return localStorage.getItem(chatSeenKey()); } catch (e) { return null; }
+}
+
+function markChatSeen(ts) {
+  if (!ts) return;
+  try {
+    const prev = localStorage.getItem(chatSeenKey());
+    if (!prev || new Date(ts) > new Date(prev)) localStorage.setItem(chatSeenKey(), ts);
+  } catch (e) { /* 저장 실패는 무시 */ }
+}
+
+function showHomeDot(on) {
+  document.getElementById('home-dot')?.classList.toggle('hidden', !on);
+}
+
+function isHomeVisible() {
+  return !document.getElementById('home-view')?.classList.contains('hidden');
+}
+
+async function checkUnreadChat() {
+  const { data } = await sb
+    .from('messages').select('created_at')
+    .eq('grade', GRADE).neq('sender_id', currentUserId)
+    .order('created_at', { ascending: false }).limit(1);
+  const newest = data?.[0]?.created_at;
+  const seen = getChatLastSeen();
+  if (isHomeVisible()) return;
+  showHomeDot(!!newest && (!seen || new Date(newest) > new Date(seen)));
+}
+
+function onChatInsert(m) {
+  if (isHomeVisible()) {
+    appendChatMessage(m);
+    markChatSeen(m.created_at);
+  } else if (m.sender_id !== currentUserId) {
+    showHomeDot(true);
+  }
+}
+
 function subscribeChat() {
   if (chatChannel) { sb.removeChannel(chatChannel); chatChannel = null; }
   chatChannel = sb.channel('chat-grade-' + GRADE)
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `grade=eq.${GRADE}` }, (payload) => {
-      appendChatMessage(payload.new);
+      onChatInsert(payload.new);
     })
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages', filter: `grade=eq.${GRADE}` }, (payload) => {
       document.querySelector(`.chat-msg[data-id="${payload.old.id}"]`)?.remove();
@@ -1441,6 +1522,88 @@ async function saveResponse(key) {
     updated_at: new Date().toISOString(),
   }, { onConflict: 'student_id,grade,unit_number,item_key' });
   status.textContent = error ? '저장 실패. 다시 시도해 주세요.' : ('저장됨: ' + new Date().toLocaleString('ko-KR'));
+}
+
+// ── 과제: Task 탭 + 과제 내용/채점 기준 접힘 패널 ──
+let currentTasksData = null;
+
+function renderTasks(parsed, published) {
+  currentTasksData = parsed;
+  const tabs = parsed.tabs || [];
+  const note = currentRole === 'teacher' && !published
+    ? '<div class="quiz-preview-note">선생님 미리보기 — 이 과제는 아직 학생 계정에 공개되지 않았습니다.</div>'
+    : '';
+  return `
+    ${note}
+    <div class="story-tabs">
+      ${tabs.map((t, i) => `<button class="study-tab${i === 0 ? ' active' : ''}" data-task-idx="${i}">${escapeHtml(t.label)}</button>`).join('')}
+    </div>
+    <div id="task-panel">${tabs[0] ? taskPanelHtml(tabs[0]) : ''}</div>
+  `;
+}
+
+function bindTaskTabs() {
+  document.querySelectorAll('[data-task-idx]').forEach((btn) => {
+    btn.onclick = () => {
+      document.querySelectorAll('[data-task-idx]').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('task-panel').innerHTML = taskPanelHtml(currentTasksData.tabs[Number(btn.dataset.taskIdx)]);
+    };
+  });
+}
+
+function taskPanelHtml(tab) {
+  const empty = '<div class="tresp-empty">아직 준비 중입니다.</div>';
+  const contentHtml = tab.overview || tab.content?.length
+    ? taskOverviewHtml(tab.overview) + (tab.content || []).map(taskSectionHtml).join('')
+    : empty;
+  const criteriaHtml = tab.criteria?.length ? tab.criteria.map(criterionHtml).join('') : empty;
+  return taskAccHtml('과제 내용', contentHtml) + taskAccHtml('채점 기준', criteriaHtml);
+}
+
+function taskAccHtml(title, body) {
+  return `
+    <div class="task-acc">
+      <button class="task-acc-head" onclick="this.parentElement.classList.toggle('open')">
+        <span class="task-acc-title">${title}</span><span class="task-acc-caret">▾</span>
+      </button>
+      <div class="task-acc-body">${body}</div>
+    </div>
+  `;
+}
+
+function taskOverviewHtml(o) {
+  if (!o) return '';
+  const chip = (k, v) => (v ? `<span class="task-chip"><b>${k}</b>${escapeHtml(v)}</span>` : '');
+  return `<div class="task-overview">${chip('과제', o.title)}${chip('평가 기준', o.criteria)}${chip('수행 방식', o.mode)}${chip('분량', o.length)}</div>`;
+}
+
+function taskListHtml(items) {
+  return `<ul class="task-list">${(items || []).map((it) => (typeof it === 'string'
+    ? `<li>${escapeHtml(it)}</li>`
+    : `<li>${escapeHtml(it.text)}${it.sub?.length ? taskListHtml(it.sub) : ''}</li>`)).join('')}</ul>`;
+}
+
+function taskSectionHtml(sec) {
+  return `<div class="task-sec"><div class="task-sec-h">${escapeHtml(sec.heading)}</div>${taskListHtml(sec.items)}</div>`;
+}
+
+function criterionHtml(c) {
+  const rubric = c.bands?.length
+    ? `<div class="crit-sub">루브릭</div>
+       <div class="rubric-wrap"><table class="rubric">
+         <thead><tr><th>점수</th><th>수준 설명</th></tr></thead>
+         <tbody>${c.bands.map((b) => `<tr><td class="band">${escapeHtml(b.range)}</td><td>${taskListHtml(b.desc)}</td></tr>`).join('')}</tbody>
+       </table></div>`
+    : '';
+  return `
+    <div class="crit-card">
+      <div class="crit-title">Criterion ${escapeHtml(c.letter)} · ${escapeHtml(c.name)}<span class="crit-max">/ ${c.max || 8}점</span></div>
+      ${c.checks?.length ? `<div class="crit-sub">이 과제의 채점 요소</div>${taskListHtml(c.checks)}` : ''}
+      ${c.objectives?.length ? `<div class="crit-sub">IB 평가 목표</div>${taskListHtml(c.objectives)}` : ''}
+      ${rubric}
+    </div>
+  `;
 }
 
 // ── 확인 퀴즈 ──
@@ -2074,7 +2237,7 @@ async function renderContent() {
 
   const { data } = await sb
     .from('unit_content')
-    .select('content')
+    .select('content, published')
     .eq('grade', GRADE)
     .eq('unit_number', currentUnit.number)
     .eq('section', key)
@@ -2109,6 +2272,9 @@ async function renderContent() {
   } else if (parsed?.type === 'stories') {
     rich.innerHTML = renderStories(parsed);
     bindStoryTabs();
+  } else if (parsed?.type === 'tasks') {
+    rich.innerHTML = renderTasks(parsed, data.published);
+    bindTaskTabs();
   } else if (parsed?.type === 'study') {
     if (quizTab) parsed.tabs = [...(parsed.tabs || []), quizTab];
     rich.innerHTML = renderStudy(parsed);
